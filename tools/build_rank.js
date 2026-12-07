@@ -41,10 +41,25 @@ if (!files.length) {
 
 const videos = {};
 let rangeTo = '';
+// 累积不清空（2026-12-07）：「视频数据/」里只剩最新一份导出时，线上原有的视频也要保留，
+// 不然发布一次就把 11 月及以前的数据全冲掉了（12-07 出过这事：3750 条 → 226 条）。
+// 做法：先把现有 data/videos.js 里的明细当底，再让文件夹里的 xlsx 按视频ID覆盖（新导出的播放数更新）。
+// 底里每份表的清单（files）也保留，同名的被这次新读到的覆盖。
+let oldFiles = [], oldAccounts = {};
+if (fs.existsSync(outV)) {
+  try {
+    const octx = { window: {} }; vm.createContext(octx);
+    vm.runInContext(fs.readFileSync(outV, 'utf8'), octx);
+    const old = octx.window.HY_VIDEOS_PUB || {};
+    (old.videos || []).forEach(v => { videos[v.id] = v; if (v.rangeTo > rangeTo) rangeTo = v.rangeTo; });
+    oldFiles = old.files || []; oldAccounts = old.accounts || {};
+    console.log('   沿用线上已有的视频：' + (old.videos || []).length + ' 条');
+  } catch (e) { console.log('   ⚠️ 读不了现有 videos.js，只用文件夹里的表：' + e.message); }
+}
 // 每份表单独留一份清单（总部看板「已上传的数据表格」列表 + 下载用），同样不含成交金额。
 // 行里只存 [视频ID, 播放, 有效播放(, 这份表里的标题)]：同一条视频在不同导出里播放数不同，
 // 标题偶尔也不同（后一份导出里变空），不同时才带第 4 位；其余字段查 videos 明细
-const fileList = [], accounts = {};
+const fileList = [], accounts = Object.assign({}, oldAccounts);
 files.sort().forEach(f => {
   const wb = XLSX.read(fs.readFileSync(path.join(dir, f)), { type: 'buffer' });
   // raw:false 让大数按显示文本出来，19 位视频ID 才不会精度丢失（同 board.js）
@@ -94,6 +109,9 @@ fileList.forEach(f => {
   f.rows.forEach((r, i) => { if (f.titles[i] !== videos[r[0]].title) r.push(f.titles[i]); });
   delete f.titles;
 });
+// 以前发布过、这次文件夹里已经没有的表：清单照旧保留（同名的以这次新读的为准）
+const nowNames = {}; fileList.forEach(f => { nowNames[f.name] = 1; });
+oldFiles.forEach(f => { if (!nowNames[f.name]) fileList.push(f); });
 fs.writeFileSync(outV,
   '/* 由 tools/build_rank.js 生成，别手改。视频明细（不含成交金额） */\n' +
   'window.HY_VIDEOS_PUB = ' + JSON.stringify({ upto: upto, videos: pub, files: fileList, accounts: accounts }) + ';\n');
