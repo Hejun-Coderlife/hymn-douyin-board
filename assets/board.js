@@ -544,9 +544,75 @@
       .map(function (x) { return x.st; });
   }
 
+  function shiftYmd(ymd, delta) {
+    var p = ymd.split('-');
+    var d = new Date(+p[0], +p[1] - 1, +p[2] + delta);
+    return HY.ymd(d);
+  }
+  function diffYmd(a, b) {
+    var pa = a.split('-'), pb = b.split('-');
+    return Math.round((new Date(+pb[0], +pb[1] - 1, +pb[2]) - new Date(+pa[0], +pa[1] - 1, +pa[2])) / 86400000);
+  }
+  function renderMissBar() {
+    var bar = $('#missBar');
+    if (!bar) return;
+    var today = S.today || HY.ymd(new Date());
+    var yest = shiftYmd(today, -1);
+    var pub = window.HY_VIDEOS_PUB || {};
+    var upto = pub.upto || '';
+    if (!upto && S.videos.length) {
+      var mx = '';
+      S.videos.forEach(function (v) {
+        var r = v.rangeTo && /^\d{8}$/.test(v.rangeTo)
+          ? v.rangeTo.slice(0, 4) + '-' + v.rangeTo.slice(4, 6) + '-' + v.rangeTo.slice(6)
+          : (v.pubDate || '');
+        if (r > mx) mx = r;
+      });
+      upto = mx;
+    }
+    var parts = [];
+    if (!S.videos.length || !upto) {
+      parts.push('尚未上传任何视频数据');
+    } else {
+      if (upto < yest) {
+        var missFrom = shiftYmd(upto, 1);
+        var days = diffYmd(upto, yest);
+        var span = missFrom === yest ? yest : (missFrom + ' ～ ' + yest);
+        parts.push('视频数据未更新至昨日：漏传 ' + span + '（共 ' + days + ' 天）');
+      }
+      var dayCnt = {}, firstPub = '';
+      S.videos.forEach(function (v) {
+        if (!v.pubDate) return;
+        dayCnt[v.pubDate] = (dayCnt[v.pubDate] || 0) + 1;
+        if (!firstPub || v.pubDate < firstPub) firstPub = v.pubDate;
+      });
+      var checkEnd = upto < yest ? upto : yest;
+      var checkStart = shiftYmd(today, -30);
+      if (firstPub && firstPub > checkStart) checkStart = firstPub;
+      var gaps = [];
+      if (checkStart && checkEnd && checkStart <= checkEnd) {
+        for (var cur = checkStart; cur <= checkEnd; cur = shiftYmd(cur, 1)) {
+          if (!dayCnt[cur]) gaps.push(cur);
+        }
+      }
+      if (gaps.length) {
+        var shown = gaps.slice(0, 8).map(function (d) { return d.slice(5); }).join('、');
+        if (gaps.length > 8) shown += ' 等 ' + gaps.length + ' 天';
+        parts.push('近 30 天以下日期无任何视频数据（疑似漏传）：' + shown);
+      }
+    }
+    if (!parts.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+    var meta = upto ? ('当前数据截至 ' + upto) : '无数据记录';
+    if (window.HY_RANK && window.HY_RANK.updated) meta += ' · 上次同步 ' + window.HY_RANK.updated;
+    bar.innerHTML = '<div><span class="mlab">数据漏传提醒</span><span>' + esc(parts.join('；')) + '</span></div>' +
+      '<div class="mmeta">' + esc(meta) + '</div>';
+    bar.hidden = false;
+  }
+
   function render() {
     var rows = filtered();
     S.mk = HY.Marks.read();
+    renderMissBar();
     renderTiles(rows);
     renderKpis(rows);
     syncRangeBar();
